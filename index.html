@@ -774,16 +774,18 @@
          * Предзагрузка и генерация ассетов
          */
         preload() {
-            // Генерируем текстуры процедурно
-            this.generateTextures();
+            // Для процедурных текстур ничего загружать не нужно
+            console.log('[MainScene] Preload started');
         }
         
         /**
-         * Генерация всех текстур из примитивов
+         * Генерация всех текстур из примитивов (вызывается в create)
          */
         generateTextures() {
+            console.log('[MainScene] Generating textures...');
+            
             // === Текстура Игрока 1 (Синий) ===
-            const player1Graphics = this.make.graphics();
+            const player1Graphics = this.make.graphics({ x: 0, y: 0, add: false });
             player1Graphics.fillStyle(0x3498db);
             player1Graphics.fillRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
             player1Graphics.fillStyle(0xffffff);
@@ -795,9 +797,10 @@
             player1Graphics.lineStyle(2, 0x000000);
             player1Graphics.strokeRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
             player1Graphics.generateTexture('player1', CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE);
+            console.log('[MainScene] Player1 texture generated');
             
             // === Текстура Игрока 2 (Зелёный) ===
-            const player2Graphics = this.make.graphics();
+            const player2Graphics = this.make.graphics({ x: 0, y: 0, add: false });
             player2Graphics.fillStyle(0x2ecc71);
             player2Graphics.fillRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
             player2Graphics.fillStyle(0xffffff);
@@ -809,9 +812,10 @@
             player2Graphics.lineStyle(2, 0x000000);
             player2Graphics.strokeRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
             player2Graphics.generateTexture('player2', CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE);
+            console.log('[MainScene] Player2 texture generated');
             
             // === Текстура стены ===
-            const wallGraphics = this.make.graphics();
+            const wallGraphics = this.make.graphics({ x: 0, y: 0, add: false });
             wallGraphics.fillStyle(0x57606f);
             wallGraphics.fillRect(0, 0, CONFIG.WALL_THICKNESS, CONFIG.WALL_THICKNESS);
             wallGraphics.lineStyle(2, 0x2f3542);
@@ -823,17 +827,19 @@
                 wallGraphics.lineTo(CONFIG.WALL_THICKNESS, i * (CONFIG.WALL_THICKNESS / 4));
             }
             wallGraphics.generateTexture('wall', CONFIG.WALL_THICKNESS, CONFIG.WALL_THICKNESS);
+            console.log('[MainScene] Wall texture generated');
             
             // === Текстура пола ===
-            const floorGraphics = this.make.graphics();
+            const floorGraphics = this.make.graphics({ x: 0, y: 0, add: false });
             floorGraphics.fillStyle(0x2f3542);
             floorGraphics.fillRect(0, 0, 64, 64);
             floorGraphics.lineStyle(1, 0x3f4752);
             floorGraphics.strokeRect(0, 0, 64, 64);
             floorGraphics.generateTexture('floor', 64, 64);
+            console.log('[MainScene] Floor texture generated');
             
             // === Текстура врага (Красный монстр) ===
-            const enemyGraphics = this.make.graphics();
+            const enemyGraphics = this.make.graphics({ x: 0, y: 0, add: false });
             // Основное тело (квадрат с закруглёнными углами)
             enemyGraphics.fillStyle(0xff4757);
             enemyGraphics.fillRoundedRect(0, 0, CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE, 8);
@@ -852,12 +858,16 @@
             enemyGraphics.lineStyle(2, 0xcc0000);
             enemyGraphics.strokeRoundedRect(0, 0, CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE, 8);
             enemyGraphics.generateTexture('enemy', CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE);
+            console.log('[MainScene] Enemy texture generated');
         }
         
         /**
          * Создание игровой сцены
          */
         create() {
+            // === Генерация текстур (перед созданием объектов) ===
+            this.generateTextures();
+            
             // === Инициализация систем ===
             this.inputHandler = new InputHandler(this);
             this.uiManager = new UIManager(this);
@@ -884,6 +894,8 @@
             
             // === Флаг игры ===
             this.isGameOver = false;
+            
+            console.log('[MainScene] Create complete - game ready!');
         }
         
         /**
