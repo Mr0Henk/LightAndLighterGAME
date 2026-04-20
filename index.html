@@ -1,0 +1,1176 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Co-op Dungeon Crawler - Phaser 3</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            background-color: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        
+        canvas {
+            display: block;
+        }
+        
+        /* Game Over Overlay */
+        #game-over-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            color: white;
+        }
+        
+        #game-over-overlay h1 {
+            font-size: 48px;
+            color: #ff4757;
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px rgba(255, 71, 87, 0.5);
+        }
+        
+        #game-over-overlay p {
+            font-size: 24px;
+            margin-bottom: 30px;
+            color: #dfe4ea;
+        }
+        
+        #restart-btn {
+            padding: 15px 40px;
+            font-size: 20px;
+            background: linear-gradient(135deg, #6c5ce7, #a29bfe);
+            border: none;
+            border-radius: 8px;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(108, 92, 231, 0.4);
+        }
+        
+        #restart-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(108, 92, 231, 0.6);
+        }
+        
+        #restart-btn:active {
+            transform: translateY(0);
+        }
+        
+        /* Controls Info */
+        #controls-info {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 15px;
+            border-radius: 8px;
+            color: white;
+            font-size: 12px;
+            z-index: 100;
+        }
+        
+        .control-row {
+            margin: 5px 0;
+        }
+        
+        .key {
+            display: inline-block;
+            background: #444;
+            padding: 2px 6px;
+            border-radius: 4px;
+            margin: 0 2px;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="game-over-overlay">
+            <h1>GAME OVER</h1>
+            <p id="game-over-reason">Все игроки повержены!</p>
+            <button id="restart-btn">RESTART</button>
+        </div>
+        <div id="controls-info">
+            <div class="control-row"><span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> - Игрок 1</div>
+            <div class="control-row">Геймпад (Левый стик) - Игрок 2</div>
+        </div>
+    </div>
+
+    <!-- Подключаем Phaser 3 через CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    
+    <script>
+    // ========================================================================
+    // КОНФИГУРАЦИЯ ИГРЫ
+    // ========================================================================
+    
+    const CONFIG = {
+        WIDTH: 1024,
+        HEIGHT: 768,
+        ARENA_WIDTH: 900,
+        ARENA_HEIGHT: 650,
+        WALL_THICKNESS: 50,
+        PLAYER_SIZE: 32,
+        PLAYER_SPEED: 200,
+        PLAYER_MAX_HP: 100,
+        ENEMY_SIZE: 36,
+        ENEMY_SPEED: 120,
+        ENEMY_DAMAGE: 15,
+        ENEMY_ATTACK_COOLDOWN: 1200,
+        ENEMY_ATTACK_RANGE: 40,
+        DAMAGE_INVINCIBILITY: 500,
+        DEATH_INVINCIBILITY: 3000,
+        ENEMY_SPAWN_INTERVAL: 3000,
+        MAX_ENEMIES: 8
+    };
+
+    // ========================================================================
+    // СИСТЕМА ВВОДА (Input Handler)
+    // ========================================================================
+    
+    /**
+     * Класс для обработки ввода от клавиатуры и геймпада
+     * Поддерживает одновременное управление двумя игроками
+     */
+    class InputHandler {
+        constructor(scene) {
+            this.scene = scene;
+            
+            // Создаём курсорные клавиши для Игрока 1 (WASD)
+            this.keys = this.scene.input.keyboard.addKeys({
+                up: Phaser.Input.Keyboard.KeyCodes.W,
+                down: Phaser.Input.Keyboard.KeyCodes.S,
+                left: Phaser.Input.Keyboard.KeyCodes.A,
+                right: Phaser.Input.Keyboard.KeyCodes.D
+            });
+            
+            // Вектор движения для каждого игрока
+            this.player1Input = { x: 0, y: 0 };
+            this.player2Input = { x: 0, y: 0 };
+            
+            // Индекс геймпада для Игрока 2
+            this.gamepadIndex = null;
+            
+            // Проверяем подключение геймпада
+            this.scene.input.gamepad.once('gamepadconnected', (gamepad) => {
+                this.gamepadIndex = gamepad.index;
+                console.log('Геймпад подключён:', gamepad.id);
+            });
+        }
+        
+        /**
+         * Обновляет состояние ввода каждый кадр
+         */
+        update() {
+            // === Игрок 1: Клавиатура (WASD) ===
+            this.player1Input.x = 0;
+            this.player1Input.y = 0;
+            
+            if (this.keys.left.isDown) this.player1Input.x -= 1;
+            if (this.keys.right.isDown) this.player1Input.x += 1;
+            if (this.keys.up.isDown) this.player1Input.y -= 1;
+            if (this.keys.down.isDown) this.player1Input.y += 1;
+            
+            // Нормализуем вектор (чтобы по диагонали не было быстрее)
+            if (this.player1Input.x !== 0 || this.player1Input.y !== 0) {
+                const length = Math.sqrt(this.player1Input.x ** 2 + this.player1Input.y ** 2);
+                this.player1Input.x /= length;
+                this.player1Input.y /= length;
+            }
+            
+            // === Игрок 2: Геймпад (Левый стик) ===
+            this.player2Input.x = 0;
+            this.player2Input.y = 0;
+            
+            if (this.gamepadIndex !== null) {
+                const pad = this.scene.input.gamepad.getPad(this.gamepadIndex);
+                
+                if (pad) {
+                    // Левый стик: оси 0 (X) и 1 (Y)
+                    // Мёртвая зона 0.15 чтобы избежать дрифта
+                    const deadzone = 0.15;
+                    
+                    let stickX = pad.axes[0] || 0;
+                    let stickY = pad.axes[1] || 0;
+                    
+                    // Применяем мёртвую зону
+                    if (Math.abs(stickX) > deadzone) {
+                        this.player2Input.x = stickX;
+                    }
+                    if (Math.abs(stickY) > deadzone) {
+                        this.player2Input.y = stickY;
+                    }
+                    
+                    // Нормализуем вектор
+                    if (this.player2Input.x !== 0 || this.player2Input.y !== 0) {
+                        const length = Math.sqrt(this.player2Input.x ** 2 + this.player2Input.y ** 2);
+                        if (length > 0) {
+                            this.player2Input.x /= length;
+                            this.player2Input.y /= length;
+                        }
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Возвращает вектор движения для указанного игрока
+         */
+        getPlayerInput(playerId) {
+            return playerId === 1 ? this.player1Input : this.player2Input;
+        }
+    }
+
+    // ========================================================================
+    // КЛАСС ИГРОКА (Player)
+    // ========================================================================
+    
+    /**
+     * Класс игрока с физикой, здоровьем и визуальными эффектами
+     */
+    class Player extends Phaser.Physics.Arcade.Sprite {
+        constructor(scene, x, y, playerId, color) {
+            super(scene, x, y, `player${playerId}`);
+            this.setOrigin(0.5);
+            this.setDisplaySize(CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE);
+            
+            this.playerId = playerId;
+            this.color = color;
+            
+            // Характеристики
+            this.hp = CONFIG.PLAYER_MAX_HP;
+            this.maxHp = CONFIG.PLAYER_MAX_HP;
+            this.speed = CONFIG.PLAYER_SPEED;
+            
+            // Состояния
+            this.isInvincible = false;
+            this.isDead = false;
+            this.invincibleTimer = 0;
+            
+            // Для эффекта мигания при неуязвимости
+            this.blinkVisible = true;
+            this.blinkTimer = 0;
+            
+            // Отбрасывание
+            this.knockbackVelocity = { x: 0, y: 0 };
+            
+            // Добавляем в сцену
+            scene.add.existing(this);
+            scene.physics.add.existing(this);
+            
+            this.body.setCollideWorldBounds(false); // Будем использовать кастомную коллизию со стенами
+            this.body.setSize(CONFIG.PLAYER_SIZE * 0.8, CONFIG.PLAYER_SIZE * 0.8);
+            this.body.setOffset(CONFIG.PLAYER_SIZE * 0.1, CONFIG.PLAYER_SIZE * 0.1);
+        }
+        
+        /**
+         * Обновление состояния игрока каждый кадр
+         */
+        update(deltaTime, inputVector, walls) {
+            if (this.isDead) return;
+            
+            // Обработка таймера неуязвимости
+            if (this.isInvincible) {
+                this.invincibleTimer -= deltaTime;
+                
+                // Эффект мигания
+                this.blinkTimer += deltaTime;
+                if (this.blinkTimer > 100) {
+                    this.blinkVisible = !this.blinkVisible;
+                    this.blinkTimer = 0;
+                    this.setVisible(this.blinkVisible);
+                }
+                
+                if (this.invincibleTimer <= 0) {
+                    this.isInvincible = false;
+                    this.setVisible(true);
+                    this.setAlpha(1);
+                }
+            }
+            
+            // Применение отбрасывания
+            if (this.knockbackVelocity.x !== 0 || this.knockbackVelocity.y !== 0) {
+                this.x += this.knockbackVelocity.x;
+                this.y += this.knockbackVelocity.y;
+                
+                // Затухание отбрасывания
+                this.knockbackVelocity.x *= 0.85;
+                this.knockbackVelocity.y *= 0.85;
+                
+                if (Math.abs(this.knockbackVelocity.x) < 1) this.knockbackVelocity.x = 0;
+                if (Math.abs(this.knockbackVelocity.y) < 1) this.knockbackVelocity.y = 0;
+            } else {
+                // Обычное движение
+                this.x += inputVector.x * this.speed * (deltaTime / 1000);
+                this.y += inputVector.y * this.speed * (deltaTime / 1000);
+            }
+            
+            // Коллизия со стенами (жёсткая, со скольжением)
+            this.handleWallCollision(walls);
+        }
+        
+        /**
+         * Обработка коллизии со стенами с корректным скольжением
+         */
+        handleWallCollision(walls) {
+            const playerRect = this.getBounds();
+            
+            for (const wall of walls) {
+                const wallRect = wall.getBounds();
+                
+                // Проверяем пересечение
+                if (Phaser.Geom.Intersects.RectangleToRectangle(playerRect, wallRect)) {
+                    // Вычисляем глубину проникновения с каждой стороны
+                    const overlapLeft = playerRect.right - wallRect.left;
+                    const overlapRight = wallRect.right - playerRect.left;
+                    const overlapTop = playerRect.bottom - wallRect.top;
+                    const overlapBottom = wallRect.bottom - playerRect.top;
+                    
+                    // Находим минимальное перекрытие и выталкиваем в соответствующую сторону
+                    const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+                    
+                    if (minOverlap === overlapLeft) {
+                        this.x = wallRect.left - this.displayWidth / 2;
+                    } else if (minOverlap === overlapRight) {
+                        this.x = wallRect.right + this.displayWidth / 2;
+                    } else if (minOverlap === overlapTop) {
+                        this.y = wallRect.top - this.displayHeight / 2;
+                    } else if (minOverlap === overlapBottom) {
+                        this.y = wallRect.bottom + this.displayHeight / 2;
+                    }
+                }
+            }
+            
+            // Дополнительно: границы арены
+            const arenaBounds = {
+                left: CONFIG.WALL_THICKNESS,
+                right: CONFIG.WIDTH - CONFIG.WALL_THICKNESS,
+                top: CONFIG.WALL_THICKNESS,
+                bottom: CONFIG.HEIGHT - CONFIG.WALL_THICKNESS
+            };
+            
+            this.x = Phaser.Math.Clamp(this.x, arenaBounds.left + this.displayWidth/2, arenaBounds.right - this.displayWidth/2);
+            this.y = Phaser.Math.Clamp(this.y, arenaBounds.top + this.displayHeight/2, arenaBounds.bottom - this.displayHeight/2);
+        }
+        
+        /**
+         * Получение урона
+         */
+        takeDamage(damage, knockbackDir) {
+            if (this.isInvincible || this.isDead) return false;
+            
+            this.hp -= damage;
+            
+            // Визуальный фидбек - тряска камеры
+            this.scene.cameras.main.shake(100, 0.005);
+            
+            // Отбрасывание
+            const knockbackStrength = 150;
+            this.knockbackVelocity.x = knockbackDir.x * knockbackStrength;
+            this.knockbackVelocity.y = knockbackDir.y * knockbackStrength;
+            
+            // Неуязвимость после получения урона
+            this.isInvincible = true;
+            this.invincibleTimer = CONFIG.DAMAGE_INVINCIBILITY;
+            this.blinkTimer = 0;
+            
+            // Обновляем UI
+            this.scene.events.emit('playerHPChanged', this.playerId, this.hp, this.maxHp);
+            
+            // Проверка смерти
+            if (this.hp <= 0) {
+                this.die();
+            }
+            
+            return true;
+        }
+        
+        /**
+         * Смерть игрока
+         */
+        die() {
+            this.isDead = true;
+            this.hp = 0;
+            
+            // Визуальный эффект смерти
+            this.scene.tweens.add({
+                targets: this,
+                alpha: 0,
+                scale: 1.5,
+                duration: 500,
+                onComplete: () => {
+                    // Делаем игрока неуязвимым на 3 секунды, затем респавн или game over
+                    this.startDeathSequence();
+                }
+            });
+        }
+        
+        /**
+         * Последовательность смерти (неуязвимость 3 сек или game over)
+         */
+        startDeathSequence() {
+            // Вариант: игрок становится неуязвимым на 3 секунды, потом может быть воскрешён
+            // Если оба игрока мертвы - Game Over
+            
+            this.isInvincible = true;
+            this.invincibleTimer = CONFIG.DEATH_INVINCIBILITY;
+            this.setVisible(false);
+            
+            // Таймер до полного game over если не воскреснут
+            this.scene.time.delayedCall(CONFIG.DEATH_INVINCIBILITY, () => {
+                if (this.isDead && !this.scene.checkIfAnyPlayerAlive()) {
+                    this.scene.triggerGameOver();
+                }
+            });
+        }
+        
+        /**
+         * Возрождение игрока
+         */
+        respawn(x, y) {
+            this.isDead = false;
+            this.hp = CONFIG.PLAYER_MAX_HP;
+            this.x = x;
+            this.y = y;
+            this.setAlpha(1);
+            this.setVisible(true);
+            this.isInvincible = true;
+            this.invincibleTimer = 2000; // 2 секунды неуязвимости после возрождения
+            
+            this.scene.events.emit('playerHPChanged', this.playerId, this.hp, this.maxHp);
+        }
+        
+        /**
+         * Получить прямоугольник игрока для коллизий
+         */
+        getBounds() {
+            return new Phaser.Geom.Rectangle(
+                this.x - this.displayWidth / 2,
+                this.y - this.displayHeight / 2,
+                this.displayWidth,
+                this.displayHeight
+            );
+        }
+    }
+
+    // ========================================================================
+    // КЛАСС ВРАГА (Enemy)
+    // ========================================================================
+    
+    /**
+     * Базовый враг: преследует ближайшего игрока
+     */
+    class Enemy extends Phaser.Physics.Arcade.Sprite {
+        constructor(scene, x, y) {
+            super(scene, x, y, 'enemy');
+            this.setOrigin(0.5);
+            this.setDisplaySize(CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE);
+            
+            // Характеристики
+            this.size = CONFIG.ENEMY_SIZE;
+            this.hp = 30;
+            this.speed = CONFIG.ENEMY_SPEED;
+            this.damage = CONFIG.ENEMY_DAMAGE;
+            this.attackRange = CONFIG.ENEMY_ATTACK_RANGE;
+            this.attackCooldown = CONFIG.ENEMY_ATTACK_COOLDOWN;
+            this.lastAttackTime = 0;
+            
+            // Для эффекта получения урона
+            this.hitFlashTimer = 0;
+            this.isHitFlashing = false;
+            
+            // Добавляем в сцену
+            scene.add.existing(this);
+            scene.physics.add.existing(this);
+            
+            this.body.setSize(this.size * 0.8, this.size * 0.8);
+            this.body.setOffset(this.size * 0.1, this.size * 0.1);
+        }
+        
+        /**
+         * Обновление врага каждый кадр
+         */
+        update(deltaTime, players, walls) {
+            if (!players || players.length === 0) return;
+            
+            // Находим ближайшего живого игрока
+            let nearestPlayer = null;
+            let nearestDistance = Infinity;
+            
+            for (const player of players) {
+                if (player.isDead) continue;
+                
+                const distance = Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y);
+                if (distance < nearestDistance) {
+                    nearestDistance = distance;
+                    nearestPlayer = player;
+                }
+            }
+            
+            if (!nearestPlayer) return;
+            
+            // Движение к игроку
+            const dx = nearestPlayer.x - this.x;
+            const dy = nearestPlayer.y - this.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            if (distance > 0) {
+                const moveX = (dx / distance) * this.speed * (deltaTime / 1000);
+                const moveY = (dy / distance) * this.speed * (deltaTime / 1000);
+                
+                this.x += moveX;
+                this.y += moveY;
+            }
+            
+            // Коллизия со стенами
+            this.handleWallCollision(walls);
+            
+            // Атака если в радиусе
+            if (nearestDistance <= this.attackRange) {
+                const now = Date.now();
+                if (now - this.lastAttackTime >= this.attackCooldown) {
+                    this.attack(nearestPlayer);
+                    this.lastAttackTime = now;
+                }
+            }
+            
+            // Обновление визуального эффекта попадания
+            if (this.isHitFlashing) {
+                this.hitFlashTimer -= deltaTime;
+                if (this.hitFlashTimer <= 0) {
+                    this.isHitFlashing = false;
+                    this.setAlpha(1);
+                }
+            }
+        }
+        
+        /**
+         * Коллизия со стенами
+         */
+        handleWallCollision(walls) {
+            const enemyRect = this.getBounds();
+            
+            for (const wall of walls) {
+                const wallRect = wall.getBounds();
+                
+                if (Phaser.Geom.Intersects.RectangleToRectangle(enemyRect, wallRect)) {
+                    const overlapLeft = enemyRect.right - wallRect.left;
+                    const overlapRight = wallRect.right - enemyRect.left;
+                    const overlapTop = enemyRect.bottom - wallRect.top;
+                    const overlapBottom = wallRect.bottom - enemyRect.top;
+                    
+                    const minOverlap = Math.min(overlapLeft, overlapRight, overlapTop, overlapBottom);
+                    
+                    if (minOverlap === overlapLeft) {
+                        this.x = wallRect.left - this.displayWidth / 2;
+                    } else if (minOverlap === overlapRight) {
+                        this.x = wallRect.right + this.displayWidth / 2;
+                    } else if (minOverlap === overlapTop) {
+                        this.y = wallRect.top - this.displayHeight / 2;
+                    } else if (minOverlap === overlapBottom) {
+                        this.y = wallRect.bottom + this.displayHeight / 2;
+                    }
+                }
+            }
+        }
+        
+        /**
+         * Атака игрока
+         */
+        attack(player) {
+            const knockbackDir = {
+                x: (player.x - this.x) / Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y),
+                y: (player.y - this.y) / Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y)
+            };
+            
+            player.takeDamage(this.damage, knockbackDir);
+        }
+        
+        /**
+         * Получение урона врагом
+         */
+        takeDamage(damage) {
+            this.hp -= damage;
+            
+            // Визуальный эффект
+            this.isHitFlashing = true;
+            this.hitFlashTimer = 100;
+            this.setAlpha(0.5);
+            
+            // Небольшое отбрасывание
+            this.x += (Math.random() - 0.5) * 20;
+            this.y += (Math.random() - 0.5) * 20;
+            
+            return this.hp <= 0;
+        }
+        
+        /**
+         * Получить прямоугольник врага
+         */
+        getBounds() {
+            return new Phaser.Geom.Rectangle(
+                this.x - this.displayWidth / 2,
+                this.y - this.displayHeight / 2,
+                this.displayWidth,
+                this.displayHeight
+            );
+        }
+    }
+
+    // ========================================================================
+    // UI МЕНЕДЖЕР (Health Bars, etc.)
+    // ========================================================================
+    
+    /**
+     * Управление интерфейсом: полоски здоровья, эффекты
+     */
+    class UIManager {
+        constructor(scene) {
+            this.scene = scene;
+            
+            // Контейнеры для HP баров игроков
+            this.hpBars = {};
+            
+            // Создаём полоски здоровья
+            this.createHPBars();
+            
+            // Подписка на события изменения HP
+            this.scene.events.on('playerHPChanged', this.updateHPBar, this);
+        }
+        
+        /**
+         * Создание полосок здоровья над игроками
+         */
+        createHPBars() {
+            for (let i = 1; i <= 2; i++) {
+                const container = this.scene.add.container(0, 0);
+                
+                // Фон полоски
+                const bg = this.scene.add.rectangle(0, 0, 50, 8, 0x333333);
+                bg.setStrokeStyle(2, 0x000000);
+                
+                // Полоска здоровья
+                const hpBar = this.scene.add.rectangle(-20, 0, 46, 4, 0x2ecc71);
+                
+                // Текст с номером игрока
+                const label = this.scene.add.text(0, -12, `P${i}`, {
+                    fontSize: '12px',
+                    fontFamily: 'Arial',
+                    color: '#ffffff',
+                    stroke: '#000000',
+                    strokeThickness: 3
+                }).setOrigin(0.5);
+                
+                container.add([bg, hpBar, label]);
+                container.setSize(50, 20);
+                
+                this.hpBars[i] = { container, hpBar };
+            }
+        }
+        
+        /**
+         * Обновление позиции и значения HP бара
+         */
+        updateHPBar(playerId, currentHP, maxHP) {
+            const player = this.scene.players[playerId - 1];
+            if (!player) return;
+            
+            const hpBarData = this.hpBars[playerId];
+            
+            // Позиционируем над игроком
+            hpBarData.container.setPosition(player.x, player.y - 30);
+            
+            // Обновляем ширину полоски
+            const hpPercent = currentHP / maxHP;
+            const newWidth = 46 * hpPercent;
+            
+            hpBarData.hpBar.setWidth(newWidth);
+            hpBarData.hpBar.setX(-20 + (46 - newWidth) / 2);
+            
+            // Цвет меняется в зависимости от здоровья
+            let color = 0x2ecc71; // Зелёный
+            if (hpPercent < 0.5) color = 0xf1c40f; // Жёлтый
+            if (hpPercent < 0.25) color = 0xe74c3c; // Красный
+            
+            hpBarData.hpBar.setFillStyle(color);
+        }
+        
+        /**
+         * Обновление UI каждый кадр
+         */
+        update() {
+            for (let i = 1; i <= 2; i++) {
+                const player = this.scene.players[i - 1];
+                if (player && !player.isDead) {
+                    this.hpBars[i].container.setPosition(player.x, player.y - 30);
+                    this.hpBars[i].container.setVisible(true);
+                } else {
+                    this.hpBars[i].container.setVisible(false);
+                }
+            }
+        }
+        
+        /**
+         * Показать сообщение о повреждении
+         */
+        showDamageNumber(x, y, damage) {
+            const text = this.scene.add.text(x, y, `-${damage}`, {
+                fontSize: '20px',
+                fontFamily: 'Arial',
+                color: '#ff4757',
+                stroke: '#000000',
+                strokeThickness: 4
+            }).setOrigin(0.5);
+            
+            this.scene.tweens.add({
+                targets: text,
+                y: y - 30,
+                alpha: 0,
+                duration: 800,
+                onComplete: () => text.destroy()
+            });
+        }
+    }
+
+    // ========================================================================
+    // ОСНОВНАЯ СЦЕНА (Main Scene)
+    // ========================================================================
+    
+    /**
+     * Главная игровая сцена
+     */
+    class MainScene extends Phaser.Scene {
+        constructor() {
+            super({ key: 'MainScene' });
+        }
+        
+        /**
+         * Предзагрузка и генерация ассетов
+         */
+        preload() {
+            // Генерируем текстуры процедурно
+            this.generateTextures();
+        }
+        
+        /**
+         * Генерация всех текстур из примитивов
+         */
+        generateTextures() {
+            // === Текстура Игрока 1 (Синий) ===
+            const player1Graphics = this.make.graphics();
+            player1Graphics.fillStyle(0x3498db);
+            player1Graphics.fillRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
+            player1Graphics.fillStyle(0xffffff);
+            player1Graphics.fillCircle(10, 12, 4);
+            player1Graphics.fillCircle(22, 12, 4);
+            player1Graphics.fillStyle(0x000000);
+            player1Graphics.fillCircle(10, 12, 2);
+            player1Graphics.fillCircle(22, 12, 2);
+            player1Graphics.lineStyle(2, 0x000000);
+            player1Graphics.strokeRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
+            player1Graphics.generateTexture('player1', CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE);
+            
+            // === Текстура Игрока 2 (Зелёный) ===
+            const player2Graphics = this.make.graphics();
+            player2Graphics.fillStyle(0x2ecc71);
+            player2Graphics.fillRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
+            player2Graphics.fillStyle(0xffffff);
+            player2Graphics.fillCircle(10, 12, 4);
+            player2Graphics.fillCircle(22, 12, 4);
+            player2Graphics.fillStyle(0x000000);
+            player2Graphics.fillCircle(10, 12, 2);
+            player2Graphics.fillCircle(22, 12, 2);
+            player2Graphics.lineStyle(2, 0x000000);
+            player2Graphics.strokeRoundedRect(0, 0, CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE, 6);
+            player2Graphics.generateTexture('player2', CONFIG.PLAYER_SIZE, CONFIG.PLAYER_SIZE);
+            
+            // === Текстура стены ===
+            const wallGraphics = this.make.graphics();
+            wallGraphics.fillStyle(0x57606f);
+            wallGraphics.fillRect(0, 0, CONFIG.WALL_THICKNESS, CONFIG.WALL_THICKNESS);
+            wallGraphics.lineStyle(2, 0x2f3542);
+            wallGraphics.strokeRect(0, 0, CONFIG.WALL_THICKNESS, CONFIG.WALL_THICKNESS);
+            // Добавим текстуру кирпича
+            for (let i = 0; i < 4; i++) {
+                wallGraphics.lineStyle(1, 0x3f4752);
+                wallGraphics.moveTo(0, i * (CONFIG.WALL_THICKNESS / 4));
+                wallGraphics.lineTo(CONFIG.WALL_THICKNESS, i * (CONFIG.WALL_THICKNESS / 4));
+            }
+            wallGraphics.generateTexture('wall', CONFIG.WALL_THICKNESS, CONFIG.WALL_THICKNESS);
+            
+            // === Текстура пола ===
+            const floorGraphics = this.make.graphics();
+            floorGraphics.fillStyle(0x2f3542);
+            floorGraphics.fillRect(0, 0, 64, 64);
+            floorGraphics.lineStyle(1, 0x3f4752);
+            floorGraphics.strokeRect(0, 0, 64, 64);
+            floorGraphics.generateTexture('floor', 64, 64);
+            
+            // === Текстура врага (Красный монстр) ===
+            const enemyGraphics = this.make.graphics();
+            // Основное тело (квадрат с закруглёнными углами)
+            enemyGraphics.fillStyle(0xff4757);
+            enemyGraphics.fillRoundedRect(0, 0, CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE, 8);
+            // Глаза
+            enemyGraphics.fillStyle(0xffffff);
+            enemyGraphics.fillCircle(10, 14, 5);
+            enemyGraphics.fillCircle(26, 14, 5);
+            // Зрачки
+            enemyGraphics.fillStyle(0x000000);
+            enemyGraphics.fillCircle(10, 14, 2);
+            enemyGraphics.fillCircle(26, 14, 2);
+            // Рот (зубастая улыбка)
+            enemyGraphics.fillStyle(0x000000);
+            enemyGraphics.fillRect(8, 24, 20, 4);
+            // Обводка
+            enemyGraphics.lineStyle(2, 0xcc0000);
+            enemyGraphics.strokeRoundedRect(0, 0, CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE, 8);
+            enemyGraphics.generateTexture('enemy', CONFIG.ENEMY_SIZE, CONFIG.ENEMY_SIZE);
+        }
+        
+        /**
+         * Создание игровой сцены
+         */
+        create() {
+            // === Инициализация систем ===
+            this.inputHandler = new InputHandler(this);
+            this.uiManager = new UIManager(this);
+            
+            // === Создание арены ===
+            this.createArena();
+            
+            // === Создание игроков ===
+            this.createPlayers();
+            
+            // === Массив врагов ===
+            this.enemies = [];
+            
+            // === Таймер спавна врагов ===
+            this.enemySpawnTimer = 0;
+            
+            // === Камера ===
+            this.setupCamera();
+            
+            // === Обработчик рестарта ===
+            document.getElementById('restart-btn').addEventListener('click', () => {
+                this.restartGame();
+            });
+            
+            // === Флаг игры ===
+            this.isGameOver = false;
+        }
+        
+        /**
+         * Создание арены (пол и стены)
+         */
+        createArena() {
+            // Пол
+            this.add.tileSprite(
+                CONFIG.WIDTH / 2,
+                CONFIG.HEIGHT / 2,
+                CONFIG.ARENA_WIDTH,
+                CONFIG.ARENA_HEIGHT,
+                'floor'
+            );
+            
+            // Стены (4 прямоугольника)
+            this.walls = [];
+            
+            // Верхняя стена
+            const topWall = this.add.rectangle(
+                CONFIG.WIDTH / 2,
+                CONFIG.WALL_THICKNESS / 2,
+                CONFIG.WIDTH,
+                CONFIG.WALL_THICKNESS,
+                0x57606f
+            );
+            this.walls.push(topWall);
+            
+            // Нижняя стена
+            const bottomWall = this.add.rectangle(
+                CONFIG.WIDTH / 2,
+                CONFIG.HEIGHT - CONFIG.WALL_THICKNESS / 2,
+                CONFIG.WIDTH,
+                CONFIG.WALL_THICKNESS,
+                0x57606f
+            );
+            this.walls.push(bottomWall);
+            
+            // Левая стена
+            const leftWall = this.add.rectangle(
+                CONFIG.WALL_THICKNESS / 2,
+                CONFIG.HEIGHT / 2,
+                CONFIG.WALL_THICKNESS,
+                CONFIG.HEIGHT,
+                0x57606f
+            );
+            this.walls.push(leftWall);
+            
+            // Правая стена
+            const rightWall = this.add.rectangle(
+                CONFIG.WIDTH - CONFIG.WALL_THICKNESS / 2,
+                CONFIG.HEIGHT / 2,
+                CONFIG.WALL_THICKNESS,
+                CONFIG.HEIGHT,
+                0x57606f
+            );
+            this.walls.push(rightWall);
+            
+            // Декоративная обводка
+            this.add.rectangle(
+                CONFIG.WIDTH / 2,
+                CONFIG.HEIGHT / 2,
+                CONFIG.ARENA_WIDTH + 4,
+                CONFIG.ARENA_HEIGHT + 4,
+                0x000000
+            ).setStrokeStyle(3, 0x000000);
+        }
+        
+        /**
+         * Создание игроков
+         */
+        createPlayers() {
+            this.players = [];
+            
+            // Игрок 1 (слева)
+            const player1 = new Player(
+                this,
+                CONFIG.WIDTH / 2 - 100,
+                CONFIG.HEIGHT / 2,
+                1,
+                0x3498db
+            );
+            this.players.push(player1);
+            
+            // Игрок 2 (справа)
+            const player2 = new Player(
+                this,
+                CONFIG.WIDTH / 2 + 100,
+                CONFIG.HEIGHT / 2,
+                2,
+                0x2ecc71
+            );
+            this.players.push(player2);
+            
+            // Инициализация HP баров
+            this.events.emit('playerHPChanged', 1, player1.hp, player1.maxHp);
+            this.events.emit('playerHPChanged', 2, player2.hp, player2.maxHp);
+        }
+        
+        /**
+         * Настройка камеры
+         */
+        setupCamera() {
+            this.camera = this.cameras.main;
+            this.camera.setViewport(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+            this.camera.setBackgroundColor('#1a1a2e');
+        }
+        
+        /**
+         * Обновление камеры (следует за средним положением игроков)
+         */
+        updateCamera() {
+            const alivePlayers = this.players.filter(p => !p.isDead);
+            
+            if (alivePlayers.length === 0) return;
+            
+            // Вычисляем среднюю позицию
+            let centerX = 0;
+            let centerY = 0;
+            
+            for (const player of alivePlayers) {
+                centerX += player.x;
+                centerY += player.y;
+            }
+            
+            centerX /= alivePlayers.length;
+            centerY /= alivePlayers.length;
+            
+            // Если игроков двое, учитываем расстояние между ними для зума
+            if (alivePlayers.length === 2) {
+                const distance = Phaser.Math.Distance.Between(
+                    alivePlayers[0].x,
+                    alivePlayers[0].y,
+                    alivePlayers[1].x,
+                    alivePlayers[1].y
+                );
+                
+                // Плавное приближение/отдаление камеры
+                const targetZoom = Phaser.Math.Clamp(1 - (distance - 200) / 1000, 0.7, 1.2);
+                this.camera.zoom = Phaser.Math.Linear(this.camera.zoom, targetZoom, 0.05);
+            }
+            
+            // Плавное следование камеры
+            this.camera.scrollX = Phaser.Math.Linear(this.camera.scrollX, centerX - CONFIG.WIDTH / 2, 0.1);
+            this.camera.scrollY = Phaser.Math.Linear(this.camera.scrollY, centerY - CONFIG.HEIGHT / 2, 0.1);
+        }
+        
+        /**
+         * Спавн нового врага
+         */
+        spawnEnemy() {
+            if (this.enemies.length >= MAX_ENEMIES) return;
+            
+            // Случайная позиция в пределах арены
+            const x = Phaser.Math.Between(
+                CONFIG.WALL_THICKNESS + 50,
+                CONFIG.WIDTH - CONFIG.WALL_THICKNESS - 50
+            );
+            const y = Phaser.Math.Between(
+                CONFIG.WALL_THICKNESS + 50,
+                CONFIG.HEIGHT - CONFIG.WALL_THICKNESS - 50
+            );
+            
+            const enemy = new Enemy(this, x, y);
+            this.enemies.push(enemy);
+        }
+        
+        /**
+         * Проверка есть ли живые игроки
+         */
+        checkIfAnyPlayerAlive() {
+            return this.players.some(p => !p.isDead);
+        }
+        
+        /**
+         * Trigger Game Over
+         */
+        triggerGameOver() {
+            if (this.isGameOver) return;
+            
+            this.isGameOver = true;
+            
+            // Показываем overlay
+            const overlay = document.getElementById('game-over-overlay');
+            overlay.style.display = 'flex';
+        }
+        
+        /**
+         * Рестарт игры
+         */
+        restartGame() {
+            // Скрываем overlay
+            document.getElementById('game-over-overlay').style.display = 'none';
+            
+            // Очищаем врагов
+            for (const enemy of this.enemies) {
+                enemy.destroy();
+            }
+            this.enemies = [];
+            
+            // Пересоздаём игроков
+            for (const player of this.players) {
+                player.destroy();
+            }
+            
+            this.isGameOver = false;
+            this.createPlayers();
+        }
+        
+        /**
+         * Главный цикл обновления
+         */
+        update(time, delta) {
+            if (this.isGameOver) return;
+            
+            // Обновляем ввод
+            this.inputHandler.update();
+            
+            // Обновляем игроков
+            for (let i = 0; i < this.players.length; i++) {
+                const player = this.players[i];
+                const input = this.inputHandler.getPlayerInput(i + 1);
+                player.update(delta, input, this.walls);
+            }
+            
+            // Обновляем камеру
+            this.updateCamera();
+            
+            // Обновляем врагов
+            for (const enemy of this.enemies) {
+                enemy.update(delta, this.players, this.walls);
+            }
+            
+            // Спавн врагов
+            this.enemySpawnTimer += delta;
+            if (this.enemySpawnTimer >= CONFIG.ENEMY_SPAWN_INTERVAL) {
+                this.enemySpawnTimer = 0;
+                if (this.enemies.length < CONFIG.MAX_ENEMIES) {
+                    this.spawnEnemy();
+                }
+            }
+            
+            // Обновляем UI
+            this.uiManager.update();
+            
+            // Проверка условия поражения (оба игрока мертвы и истёк таймер)
+            if (!this.checkIfAnyPlayerAlive() && !this.isGameOver) {
+                this.triggerGameOver();
+            }
+        }
+    }
+
+    // ========================================================================
+    // ИНИЦИАЛИЗАЦИЯ ИГРЫ
+    // ========================================================================
+    
+    // Константы должны быть доступны в сцене
+    const MAX_ENEMIES = CONFIG.MAX_ENEMIES;
+    
+    // Конфигурация Phaser
+    const config = {
+        type: Phaser.AUTO,
+        parent: 'game-container',
+        width: CONFIG.WIDTH,
+        height: CONFIG.HEIGHT,
+        backgroundColor: '#1a1a2e',
+        physics: {
+            default: 'arcade',
+            arcade: {
+                debug: false
+            }
+        },
+        scene: MainScene,
+        render: {
+            pixelArt: false,
+            antialias: true
+        }
+    };
+    
+    // Создаём игру
+    const game = new Phaser.Game(config);
+    
+    // Логирование для отладки
+    console.log('=== Co-op Dungeon Crawler запущен ===');
+    console.log('Игрок 1: WASD');
+    console.log('Игрок 2: Геймпад (левый стик)');
+    console.log('Подключите геймпад и нажмите любую кнопку для активации');
+    </script>
+</body>
+</html>
